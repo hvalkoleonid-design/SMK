@@ -1,0 +1,70 @@
+# LMS колледжа СМК — локальный стек
+# Фронтенд (Next.js) запускается отдельно: npm run dev (порт 3000)
+#
+# Запуск:   docker compose up -d --build
+# Рантаймы Piston (Python, C++, JavaScript) ставятся один раз через HTTP-API контейнера piston
+# (POST http://localhost:2000/api/v2/packages). CLI в образе ghcr.io/engineer-man/piston нет.
+# Инструкция: см. README.md, раздел «Вариант A».
+
+name: lms-smk
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Собственный Piston: публичный API с 15.02.2026 доступен только по whitelist.
+  # Нужны cgroup v2 и привилегии для изоляции процессов (isolate).
+  piston:
+    image: ghcr.io/engineer-man/piston
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "2000:2000"
+    volumes:
+      - piston_packages:/piston/packages
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      piston:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/app_db
+      PISTON_URL: http://piston:2000/api/v2
+      EXECUTION_PROVIDER: piston
+      UPLOAD_DIR: /data/uploads
+      CORS_ORIGINS: http://localhost:3000
+      # Ставки (вынесены в конфиг, см. раздел 3.7 документации)
+      NDFL_RATE: "0.13"
+      INSURANCE_RATE: "0.302"
+      # Лимиты выполнения по ТЗ
+      RUN_TIMEOUT_MS: "5000"
+      RUN_MEMORY_LIMIT_MB: "256"
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/data/uploads
+
+volumes:
+  pgdata:
+  piston_packages:
+  uploads:
